@@ -1,0 +1,269 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list && listVal.size() <= maxItems &&
+             (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidMapList(listVal, maxItems) {
+      return listVal is list && listVal.size() <= maxItems &&
+             (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             isValidOptionalString(data, 'email', 254) &&
+             data.preferredLang in ['en-IN', 'hi-IN'] &&
+             data.lockTimeoutMinutes is int && data.lockTimeoutMinutes >= 0 && data.lockTimeoutMinutes <= 1440 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFolder(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             isValidOptionalString(data, 'parentId', 128) &&
+             data.colorHex is string && data.colorHex.size() >= 4 && data.colorHex.size() <= 9 &&
+             data.favorite is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNote(data, userId) {
+      return data.userId == userId &&
+             isValidOptionalString(data, 'folderId', 128) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.content is string && data.content.size() <= 50000 &&
+             isValidOptionalString(data, 'rawTranscript', 50000) &&
+             isValidOptionalString(data, 'summary', 10000) &&
+             isValidOptionalString(data, 'revisionNotes', 20000) &&
+             isValidStringList(data.keyPoints, 40) &&
+             isValidStringList(data.keywords, 30) &&
+             data.language in ['en-IN', 'hi-IN'] &&
+             data.favorite is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFlowchart(data, userId) {
+      return data.userId == userId &&
+             isValidOptionalString(data, 'noteId', 128) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.diagramType in ['FLOWCHART', 'MIND_MAP', 'HIERARCHY', 'CONCEPT_MAP'] &&
+             isValidMapList(data.nodes, 60) &&
+             isValidMapList(data.edges, 100) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMediaItem(data, userId) {
+      return data.userId == userId &&
+             data.albumName is string && data.albumName.size() >= 1 && data.albumName.size() <= 80 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+             data.localUri is string && data.localUri.size() >= 1 && data.localUri.size() <= 1024 &&
+             data.description is string && data.description.size() <= 5000 &&
+             data.ocrText is string && data.ocrText.size() <= 20000 &&
+             isValidStringList(data.tags, 40) &&
+             data.byteSize is int && data.byteSize >= 0 && data.byteSize <= 524288000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVaultEntry(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.cipherText is string && data.cipherText.size() >= 1 && data.cipherText.size() <= 100000 &&
+             data.iv is string && data.iv.size() >= 1 && data.iv.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId == userId &&
+             data.role in ['user', 'model'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 20000 &&
+             isValidMapList(data.refs, 20) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- User Profile & Settings ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'preferredLang', 'lockTimeoutMinutes', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'preferredLang', 'lockTimeoutMinutes', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'preferredLang', 'lockTimeoutMinutes', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- Smart Folders ---
+      match /folders/{folderId} {
+        allow get: if isOwner(userId) && isValidId(folderId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(folderId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'colorHex', 'favorite', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'parentId', 'colorHex', 'favorite', 'createdAt', 'updatedAt']) &&
+                         isValidFolder(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(folderId) &&
+                         isValidFolder(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'parentId', 'colorHex', 'favorite', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(folderId);
+      }
+
+      // --- Structured Notes ---
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'content', 'keyPoints', 'keywords', 'language', 'favorite', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'folderId', 'title', 'content', 'rawTranscript', 'summary', 'revisionNotes', 'keyPoints', 'keywords', 'language', 'favorite', 'createdAt', 'updatedAt']) &&
+                         isValidNote(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         isValidNote(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'title', 'content', 'rawTranscript', 'summary', 'revisionNotes', 'keyPoints', 'keywords', 'language', 'favorite', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+
+      // --- Flowcharts & Diagrams ---
+      match /flowcharts/{flowchartId} {
+        allow get: if isOwner(userId) && isValidId(flowchartId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(flowchartId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'diagramType', 'nodes', 'edges', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'noteId', 'title', 'diagramType', 'nodes', 'edges', 'createdAt', 'updatedAt']) &&
+                         isValidFlowchart(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(flowchartId) &&
+                         isValidFlowchart(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['noteId', 'title', 'diagramType', 'nodes', 'edges', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(flowchartId);
+      }
+
+      // --- Private Gallery & Document Index ---
+      match /media/{mediaId} {
+        allow get: if isOwner(userId) && isValidId(mediaId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(mediaId) &&
+                         incoming().keys().hasAll(['userId', 'albumName', 'fileName', 'mimeType', 'localUri', 'description', 'ocrText', 'tags', 'byteSize', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'albumName', 'fileName', 'mimeType', 'localUri', 'description', 'ocrText', 'tags', 'byteSize', 'createdAt', 'updatedAt']) &&
+                         isValidMediaItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(mediaId) &&
+                         isValidMediaItem(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['albumName', 'fileName', 'description', 'ocrText', 'tags', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(mediaId);
+      }
+
+      // --- Encrypted Private Vault ---
+      match /vault/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'category', 'cipherText', 'iv', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'category', 'cipherText', 'iv', 'createdAt', 'updatedAt']) &&
+                         isValidVaultEntry(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         isValidVaultEntry(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'cipherText', 'iv', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // --- AI Chat History ---
+      match /chat/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['userId', 'role', 'text', 'refs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'role', 'text', 'refs', 'createdAt']) &&
+                         isValidChatMessage(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+    }
+  }
+}

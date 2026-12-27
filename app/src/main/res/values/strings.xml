@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">VoxVault</string>
+    <string name="tagline">Your AI Personal Locker</string>
+    <string name="sign_in_google">Sign in with Google</string>
+</resources>

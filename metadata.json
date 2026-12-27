@@ -1,0 +1,6 @@
+{
+  "name": "VoxVault",
+  "description": "AI-powered voice-first personal knowledge management app with smart notes, flowcharts, folders, private media vault, and biometric security.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
